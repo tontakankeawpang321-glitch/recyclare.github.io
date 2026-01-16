@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<title>PNG → PDF (ตามขนาดภาพ)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500&display=swap" rel="stylesheet">
+
+<style>
+:root{
+    --bg:#f1f4f8;
+    --card:#ffffff;
+    --primary:#2563eb;
+    --border:#e5e7eb;
+    --text:#1f2937;
+    --muted:#6b7280;
+}
+*{box-sizing:border-box}
+body{
+    margin:0;
+    font-family:'Prompt',sans-serif;
+    background:var(--bg);
+}
+.wrapper{
+    max-width:1200px;
+    margin:auto;
+    padding:32px 20px 60px;
+}
+.header h1{margin:0;font-size:26px}
+.header p{margin:6px 0 20px;color:var(--muted)}
+.panel{
+    background:var(--card);
+    border-radius:16px;
+    padding:20px;
+    box-shadow:0 10px 25px rgba(0,0,0,.06);
+}
+.controls{
+    display:flex;
+    flex-wrap:wrap;
+    gap:12px;
+    margin-bottom:20px;
+}
+input[type=file],select{
+    padding:10px;
+    border-radius:10px;
+    border:1px solid var(--border);
+    font-family:'Prompt',sans-serif;
+}
+button{
+    background:var(--primary);
+    color:#fff;
+    border:none;
+    padding:12px 24px;
+    border-radius:10px;
+    font-size:15px;
+    cursor:pointer;
+}
+.preview{
+    display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(190px,1fr));
+    gap:16px;
+}
+.item{
+    background:#fff;
+    border:1px solid var(--border);
+    border-radius:12px;
+    padding:10px;
+    cursor:grab;
+}
+.item.dragging{opacity:.4}
+.item img{width:100%;border-radius:8px}
+.filename{
+    font-size:12px;
+    text-align:center;
+    margin-top:6px;
+    color:var(--muted);
+    word-break:break-all;
+}
+.index{
+    font-size:11px;
+    text-align:center;
+    color:#9ca3af;
+}
+</style>
+</head>
+
+<body>
+<div class="wrapper">
+    <div class="header">
+        <h1>PNG → PDF</h1>
+        <p>สร้าง PDF ตามขนาดภาพจริง • ลากเรียงได้ • เลือกคุณภาพ</p>
+    </div>
+
+    <div class="panel">
+        <div class="controls">
+            <input type="file" id="images" accept="image/png" multiple>
+            <select id="quality">
+                <option value="high">🟢 ขนาดเต็ม (PNG 100%)</option>
+                <option value="medium" selected>🟡 ขนาดกลาง</option>
+                <option value="low">🔴 ขนาดต่ำ</option>
+            </select>
+            <button onclick="createPDF()">สร้าง PDF</button>
+        </div>
+
+        <div class="preview" id="preview"></div>
+    </div>
+</div>
+
+<script>
+const input = document.getElementById("images");
+const preview = document.getElementById("preview");
+const qualitySelect = document.getElementById("quality");
+
+let files = [];
+let dragStartIndex = null;
+
+input.addEventListener("change", e => {
+    files = Array.from(e.target.files).slice(0,100);
+    renderPreview();
+});
+
+// ===== Preview (เรียงถูก) =====
+async function renderPreview(){
+    preview.innerHTML="";
+    for(let i=0;i<files.length;i++){
+        const dataUrl = await readFile(files[i]);
+
+        const item=document.createElement("div");
+        item.className="item";
+        item.draggable=true;
+        item.dataset.index=i;
+
+        const img=document.createElement("img");
+        img.src=dataUrl;
+
+        const fname=document.createElement("div");
+        fname.className="filename";
+        fname.textContent=files[i].name;
+
+        const idx=document.createElement("div");
+        idx.className="index";
+        idx.textContent=`หน้า ${i+1}`;
+
+        item.append(img,fname,idx);
+        addDragEvents(item);
+        preview.appendChild(item);
+    }
+}
+
+function addDragEvents(item){
+    item.addEventListener("dragstart",()=>{
+        dragStartIndex=+item.dataset.index;
+        item.classList.add("dragging");
+    });
+    item.addEventListener("dragend",()=>{
+        item.classList.remove("dragging");
+        renderPreview();
+    });
+    item.addEventListener("dragover",e=>e.preventDefault());
+    item.addEventListener("drop",()=>{
+        const end=+item.dataset.index;
+        [files[dragStartIndex],files[end]]=[files[end],files[dragStartIndex]];
+    });
+}
+
+// ===== สร้าง PDF ตามขนาดภาพ =====
+async function createPDF(){
+    if(!files.length){alert("เลือกไฟล์ก่อน");return;}
+
+    const { jsPDF } = window.jspdf;
+    let pdf = null;
+
+    for(let i=0;i<files.length;i++){
+        const {dataUrl, format, width, height} =
+            await processImage(files[i], qualitySelect.value);
+
+        // แปลง px → pt (1px ≈ 0.75pt)
+        const pageW = width * 0.75;
+        const pageH = height * 0.75;
+
+        if(i === 0){
+            pdf = new jsPDF({
+                unit: "pt",
+                format: [pageW, pageH]
+            });
+        }else{
+            pdf.addPage([pageW, pageH]);
+            pdf.setPage(i+1);
+        }
+
+        pdf.addImage(dataUrl, format, 0, 0, pageW, pageH);
+    }
+
+    pdf.save("images_exact_size.pdf");
+}
+
+// ===== helpers =====
+function readFile(file){
+    return new Promise(res=>{
+        const r=new FileReader();
+        r.onload=e=>res(e.target.result);
+        r.readAsDataURL(file);
+    });
+}
+
+function processImage(file, mode){
+    return new Promise(resolve=>{
+        const reader=new FileReader();
+        reader.onload=e=>{
+            const img=new Image();
+            img.onload=()=>{
+                // 🟢 ขนาดเต็ม
+                if(mode==="high"){
+                    resolve({
+                        dataUrl:e.target.result,
+                        format:"PNG",
+                        width:img.width,
+                        height:img.height
+                    });
+                    return;
+                }
+
+                let scale=0.9, quality=0.85;
+                if(mode==="low"){scale=0.7; quality=0.7;}
+
+                const canvas=document.createElement("canvas");
+                canvas.width=img.width*scale;
+                canvas.height=img.height*scale;
+                canvas.getContext("2d").drawImage(img,0,0,canvas.width,canvas.height);
+
+                resolve({
+                    dataUrl:canvas.toDataURL("image/jpeg",quality),
+                    format:"JPEG",
+                    width:canvas.width,
+                    height:canvas.height
+                });
+            };
+            img.src=e.target.result;
+        };
+        reader.readAsDataURL(file);
+    });
+}
+</script>
+</body>
+</html>
